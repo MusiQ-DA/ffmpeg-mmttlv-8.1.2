@@ -1,0 +1,41 @@
+--- /private/tmp/claude-502/-Users-hiroya-repo-Meruru/94fca2df-e0c6-4702-bf08-6f284b9cfde0/scratchpad/ffmpeg-tlvmmt/libavformat/mmttlv.c	2026-07-05 17:13:05
++++ /private/tmp/claude-502/-Users-hiroya-repo-Meruru/94fca2df-e0c6-4702-bf08-6f284b9cfde0/scratchpad/ffmpeg-812/libavformat/mmttlv.c	2026-07-05 17:57:18
+@@ -120,7 +120,7 @@
+     size -= 40;
+     buf += 40;
+ 
+-    if (next_header != 17) return AVERROR_PATCHWELCOME;
++    if (next_header != 17) return pkt == NULL ? 0 : FFERROR_REDO;
+     // 2. parse udp header
+     if (size < 8) return AVERROR_INVALIDDATA;
+     dst_port       = AV_RB16(buf + 2);
+@@ -134,7 +134,8 @@
+         // NTP
+         return pkt == NULL ? 0 : FFERROR_REDO;
+     }
+-    return AVERROR_PATCHWELCOME;
++    // Unsupported destination port: skip this packet rather than aborting.
++    return pkt == NULL ? 0 : FFERROR_REDO;
+ }
+ 
+ static int mmttlv_read_compressed_ip_packet(
+@@ -175,7 +176,8 @@
+     switch (buf[-1]) {
+     case CONTEXT_IDENTIFICATION_PARTIAL_IPV4_AND_PARTIAL_UDP_HEADER:
+     case CONTEXT_IDENTIFICATION_IPV4_HEADER:
+-        return AVERROR_PATCHWELCOME;
++        // IPv4 compressed headers are not carried by BS4K MMT; skip them.
++        return pkt == NULL ? 0 : FFERROR_REDO;
+     case CONTEXT_IDENTIFICATION_PARTIAL_IPV6_AND_PARTIAL_UDP_HEADER:
+         if (size < PARTIAL_IPV6_HEADER_LENGTH + PARTIAL_UDP_HEADER_LENGTH)
+             return AVERROR_INVALIDDATA;
+@@ -281,7 +283,8 @@
+     case HEADER_COMPRESSED_IP_PACKET:
+         return mmttlv_read_compressed_ip_packet(ctx, s, pkt, ctx->buf, size);
+     default:
+-        return AVERROR_PATCHWELCOME;
++        // Unknown TLV packet type: skip rather than aborting the whole stream.
++        return pkt == NULL ? 0 : FFERROR_REDO;
+     }
+ }
+ 

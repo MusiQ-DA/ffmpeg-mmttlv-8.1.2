@@ -1,0 +1,24 @@
+diff --git a/libavformat/Makefile b/libavformat/Makefile
+index 4786a93..e013f42 100644
+--- a/libavformat/Makefile
++++ b/libavformat/Makefile
+@@ -380,6 +380,7 @@ OBJS-$(CONFIG_MLP_MUXER)                 += rawenc.o
+ OBJS-$(CONFIG_MLV_DEMUXER)               += mlvdec.o riffdec.o
+ OBJS-$(CONFIG_MM_DEMUXER)                += mm.o
+ OBJS-$(CONFIG_MMF_DEMUXER)               += mmf.o
++OBJS-$(CONFIG_MMTTLV_DEMUXER)            += mmtp.o mmttlv.o
+ OBJS-$(CONFIG_MMF_MUXER)                 += mmf.o rawenc.o
+ OBJS-$(CONFIG_MODS_DEMUXER)              += mods.o
+ OBJS-$(CONFIG_MOFLEX_DEMUXER)            += moflex.o
+diff --git a/libavformat/allformats.c b/libavformat/allformats.c
+index 6ec361f..e590ca3 100644
+--- a/libavformat/allformats.c
++++ b/libavformat/allformats.c
+@@ -284,6 +284,7 @@ extern const FFOutputFormat ff_mlp_muxer;
+ extern const FFInputFormat  ff_mlv_demuxer;
+ extern const FFInputFormat  ff_mm_demuxer;
+ extern const FFInputFormat  ff_mmf_demuxer;
++extern const FFInputFormat  ff_mmttlv_demuxer;
+ extern const FFOutputFormat ff_mmf_muxer;
+ extern const FFInputFormat  ff_mods_demuxer;
+ extern const FFInputFormat  ff_moflex_demuxer;
