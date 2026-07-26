@@ -1,0 +1,55 @@
+diff --git a/libavcodec/aac/aacdec_latm.h b/libavcodec/aac/aacdec_latm.h
+index 398d407..7a1a607 100644
+--- a/libavcodec/aac/aacdec_latm.h
++++ b/libavcodec/aac/aacdec_latm.h
+@@ -137,18 +137,31 @@ static int read_stream_mux_config(struct LATMContext *latmctx,
+ 
+         skip_bits(gb, 1);                       // allStreamSameTimeFraming
+         skip_bits(gb, 6);                       // numSubFrames
+-        // numPrograms
+-        if (get_bits(gb, 4)) {                  // numPrograms
+-            avpriv_request_sample(latmctx->aac_ctx.avctx, "Multiple programs");
+-            return AVERROR_PATCHWELCOME;
++        // numPrograms — ISDB-S3 (BS8K) LATM streams carry multiple programs
++        // for bilingual/dual-mono audio. We only decode program 0; return a
++        // positive value so read_audio_mux_element skips this frame's payload
++        // without erroring. The decoder retains the last good config.
++        {
++            int num_programs = get_bits(gb, 4);  // numPrograms
++            if (num_programs) {
++                av_log(latmctx->aac_ctx.avctx, AV_LOG_DEBUG,
++                       "Multi-program LATM (%d programs), skipping frame\n",
++                       num_programs);
++                return 1;
++            }
+         }
+ 
+         // for each program (which there is only one in DVB)
+ 
+         // for each layer (which there is only one in DVB)
+-        if (get_bits(gb, 3)) {                   // numLayer
+-            avpriv_request_sample(latmctx->aac_ctx.avctx, "Multiple layers");
+-            return AVERROR_PATCHWELCOME;
++        {
++            int num_layer = get_bits(gb, 3);      // numLayer
++            if (num_layer) {
++                av_log(latmctx->aac_ctx.avctx, AV_LOG_DEBUG,
++                       "Multi-layer LATM (%d layers), skipping frame\n",
++                       num_layer);
++                return 1;
++            }
+         }
+ 
+         // for all but first stream: use_same_config = get_bits(gb, 1);
+@@ -230,8 +243,9 @@ static int read_audio_mux_element(struct LATMContext *latmctx,
+     int err;
+     uint8_t use_same_mux = get_bits(gb, 1);
+     if (!use_same_mux) {
+-        if ((err = read_stream_mux_config(latmctx, gb)) < 0)
+-            return err;
++        err = read_stream_mux_config(latmctx, gb);
++        if (err != 0)
++            return err;  // < 0: error, > 0: skip frame (e.g. multi-program)
+     } else if (!latmctx->aac_ctx.avctx->extradata) {
+         av_log(latmctx->aac_ctx.avctx, AV_LOG_DEBUG,
+                "no decoder config found\n");

@@ -33,6 +33,9 @@ cp "$HERE/src/libavformat/mmttlv.c" \
 echo ">> Registering the demuxer (allformats.c + Makefile)"
 git -C "$WORK" apply "$HERE/registration.patch"
 
+echo ">> Patching AAC-LATM decoder for multi-program support (BS8K)"
+git -C "$WORK" apply "$HERE/aac-latm-multi-program.patch"
+
 cd "$WORK"
 if [ "$MODE" = "full" ]; then
   echo ">> Configuring (full)"

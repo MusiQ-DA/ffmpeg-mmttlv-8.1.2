@@ -258,8 +258,11 @@ static int mmttlv_read_packet(AVFormatContext *s, AVPacket *pkt)
         return avio_feof(s->pb) ? AVERROR_EOF : err;
     ctx->last_pos += 4;
 
-    if (header[0] != HEADER_BYTE)
-        return AVERROR_INVALIDDATA;
+    if (header[0] != HEADER_BYTE) {
+        // Framing error — force resync on next call by invalidating last_pos.
+        ctx->last_pos = -1;
+        return pkt == NULL ? 0 : FFERROR_REDO;
+    }
 
     size = AV_RB16(header + 2);
     if (header[1] == NULL_PACKET) {
@@ -279,13 +282,23 @@ static int mmttlv_read_packet(AVFormatContext *s, AVPacket *pkt)
 
     switch (header[1]) {
     case IPV6_PACKET:
-        return mmttlv_read_ipv6_packet(ctx, s, pkt, ctx->buf, size);
+        err = mmttlv_read_ipv6_packet(ctx, s, pkt, ctx->buf, size);
+        break;
     case HEADER_COMPRESSED_IP_PACKET:
-        return mmttlv_read_compressed_ip_packet(ctx, s, pkt, ctx->buf, size);
+        err = mmttlv_read_compressed_ip_packet(ctx, s, pkt, ctx->buf, size);
+        break;
     default:
         // Unknown TLV packet type: skip rather than aborting the whole stream.
-        return pkt == NULL ? 0 : FFERROR_REDO;
+        err = pkt == NULL ? 0 : FFERROR_REDO;
+        break;
     }
+    // Tolerate occasional MMT/TLV payload corruption (e.g. from tuner
+    // instability, signal degradation, or broadcast-state transitions during
+    // 放送休止). Skip the malformed packet and continue reading instead of
+    // aborting the entire stream.
+    if (err == AVERROR_INVALIDDATA)
+        return pkt == NULL ? 0 : FFERROR_REDO;
+    return err;
 }
 
 static int mmttlv_read_header(AVFormatContext *s)
