@@ -104,7 +104,42 @@ struct MMTTLVContext {
 
     size_t  cap;
     uint8_t *buf;
+
+    /* Loss accounting. Every path below that discards data is deliberately
+     * non-fatal, which means a degraded stream looks exactly like a healthy one
+     * from the outside — the caller's own counters all read zero while frames go
+     * missing. These make the discarding visible. Reported together, rate-limited,
+     * at WARNING so they show up wherever av_log is being collected. */
+    uint64_t stat_resyncs;        /* successful resyncs */
+    uint64_t stat_resync_bytes;   /* bytes skipped getting back in sync */
+    uint64_t stat_resync_failed;  /* gave up inside the resync window */
+    uint64_t stat_framing;        /* TLV header byte was not where it should be */
+    uint64_t stat_malformed;      /* payload the MMTP layer rejected */
+    uint64_t stat_unknown_type;   /* TLV packet type we do not handle */
+    uint64_t stat_packets;        /* TLV packets consumed, for the rate */
+    uint64_t stat_next_report;
 };
+
+/* Summarises what has been thrown away, roughly once per 100k TLV packets. */
+static void mmttlv_report_losses(AVFormatContext *s, struct MMTTLVContext *ctx)
+{
+    if (ctx->stat_packets < ctx->stat_next_report)
+        return;
+    ctx->stat_next_report = ctx->stat_packets + 100000;
+
+    if (ctx->stat_resyncs || ctx->stat_resync_failed || ctx->stat_framing ||
+        ctx->stat_malformed || ctx->stat_unknown_type)
+        av_log(s, AV_LOG_WARNING,
+               "MMTTLV loss: %llu pkts, resync %llu (%llu bytes skipped, %llu failed), "
+               "framing %llu, malformed %llu, unknown-type %llu\n",
+               (unsigned long long) ctx->stat_packets,
+               (unsigned long long) ctx->stat_resyncs,
+               (unsigned long long) ctx->stat_resync_bytes,
+               (unsigned long long) ctx->stat_resync_failed,
+               (unsigned long long) ctx->stat_framing,
+               (unsigned long long) ctx->stat_malformed,
+               (unsigned long long) ctx->stat_unknown_type);
+}
 
 static int mmttlv_read_ipv6_packet(
     struct MMTTLVContext *ctx, AVFormatContext *s, AVPacket *pkt,
@@ -202,6 +237,7 @@ static int mmttlv_read_packet(AVFormatContext *s, AVPacket *pkt)
 
     if (pos < 0) return (int) pos;
     if (pos != ctx->last_pos) {
+        const int64_t start_pos = pos;
         ctx->last_pos = pos;
 
         while (pos - ctx->last_pos < ctx->resync_size) {
@@ -243,9 +279,22 @@ static int mmttlv_read_packet(AVFormatContext *s, AVPacket *pkt)
                 s->pb, -(int64_t) (size) - 1 - 3, SEEK_CUR)) < 0)
                 return (int) pos;
         }
-        return AVERROR_INVALIDDATA;
+        // No TLV framing found within the resync window. Returning AVERROR_INVALIDDATA
+        // here is fatal: the ffmpeg CLI aborts on a demuxer error, so a single burst of
+        // corruption tears down the whole remux mid-broadcast (observed on BS8K roughly
+        // once a minute — the player then sat on its loading spinner while the app
+        // relaunched ffmpeg). Ask the caller for another read instead; the scan resumes
+        // from the position we reached, so corruption costs a few frames, not the
+        // stream. Header probing (pkt == NULL) still needs the hard error.
+        ctx->stat_resync_failed++;
+        av_log(s, AV_LOG_WARNING,
+               "TLV resync failed within %zu bytes — continuing\n", ctx->resync_size);
+        ctx->last_pos = -1;  // stay in resync mode on the next call
+        return pkt == NULL ? AVERROR_INVALIDDATA : FFERROR_REDO;
 
         success:
+        ctx->stat_resyncs++;
+        ctx->stat_resync_bytes += (uint64_t) (pos > start_pos ? pos - start_pos : 0);
         ctx->last_pos = pos;
 
         for (struct Program *program = ctx->programs;
@@ -260,10 +309,12 @@ static int mmttlv_read_packet(AVFormatContext *s, AVPacket *pkt)
 
     if (header[0] != HEADER_BYTE) {
         // Framing error — force resync on next call by invalidating last_pos.
+        ctx->stat_framing++;
         ctx->last_pos = -1;
         return pkt == NULL ? 0 : FFERROR_REDO;
     }
 
+    ctx->stat_packets++;
     size = AV_RB16(header + 2);
     if (header[1] == NULL_PACKET) {
         if ((ctx->last_pos = avio_skip(s->pb, size)) < 0)
@@ -289,6 +340,7 @@ static int mmttlv_read_packet(AVFormatContext *s, AVPacket *pkt)
         break;
     default:
         // Unknown TLV packet type: skip rather than aborting the whole stream.
+        ctx->stat_unknown_type++;
         err = pkt == NULL ? 0 : FFERROR_REDO;
         break;
     }
@@ -296,8 +348,13 @@ static int mmttlv_read_packet(AVFormatContext *s, AVPacket *pkt)
     // instability, signal degradation, or broadcast-state transitions during
     // 放送休止). Skip the malformed packet and continue reading instead of
     // aborting the entire stream.
-    if (err == AVERROR_INVALIDDATA)
+    if (err == AVERROR_INVALIDDATA) {
+        ctx->stat_malformed++;
+        av_log(s, AV_LOG_VERBOSE, "MMTTLV: dropping malformed payload\n");
+        mmttlv_report_losses(s, ctx);
         return pkt == NULL ? 0 : FFERROR_REDO;
+    }
+    mmttlv_report_losses(s, ctx);
     return err;
 }
 

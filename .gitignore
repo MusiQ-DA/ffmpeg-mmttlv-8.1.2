@@ -1,1 +1,5 @@
 build/
+
+# FFmpeg checkout created by build-libs.sh
+/build-shared
+/dist

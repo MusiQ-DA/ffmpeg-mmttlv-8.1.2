@@ -1426,25 +1426,35 @@ static int consume_mfu(MMTPContext *ctx, GetByteContext *gbc)
     av_assert0(st != NULL);
 
     switch (st->stream->codecpar->codec_id) {
+    /* These buffers go to libavcodec — the parser in emit_packet, and the decoder
+     * downstream. Its readers may run up to AV_INPUT_BUFFER_PADDING_SIZE bytes past the
+     * data, so the allocation has to carry that padding and it has to be zeroed.
+     * Without it they read into whatever follows on the heap: AddressSanitizer reports a
+     * 64-byte read off the end of these allocations, and in a long-running player it
+     * eventually corrupts the heap for real (observed as a crash inside malloc). */
     case AV_CODEC_ID_HEVC:
         size = bytestream2_get_be32(gbc);
         if (size != bytestream2_get_bytes_left(gbc)) return AVERROR_INVALIDDATA;
-        if ((buf = av_malloc(size + 3)) == NULL) return AVERROR(ENOMEM);
+        if ((buf = av_malloc(size + 3 + AV_INPUT_BUFFER_PADDING_SIZE)) == NULL)
+            return AVERROR(ENOMEM);
         buf[0] = 0x00;
         buf[1] = 0x00;
         buf[2] = 0x01;
         bytestream2_get_bufferu(gbc, buf + 3, size);
+        memset(buf + 3 + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
         err = emit_packet(ctx, st, buf, size + 3);
         av_free(buf);
         return err;
     case AV_CODEC_ID_AAC_LATM:
         size = bytestream2_get_bytes_left(gbc);
         if (size >> 13) return AVERROR(EOVERFLOW);
-        if ((buf = av_malloc(size + 3)) == NULL) return AVERROR(ENOMEM);
+        if ((buf = av_malloc(size + 3 + AV_INPUT_BUFFER_PADDING_SIZE)) == NULL)
+            return AVERROR(ENOMEM);
         buf[0] = 0x56;
         buf[1] = 0xe0 | (size >> 8);
         buf[2] = size & 0xff;
         bytestream2_get_bufferu(gbc, buf + 3, size);
+        memset(buf + 3 + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
         err = emit_packet(ctx, st, buf, size + 3);
         av_free(buf);
         return err;
