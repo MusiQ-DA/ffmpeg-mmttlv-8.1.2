@@ -3,3 +3,7 @@ build/
 # FFmpeg checkout created by build-libs.sh
 /build-shared
 /dist
+
+# Cut-down AAC build created by build-aac-libs.sh
+/build-aac
+/dist-aac
